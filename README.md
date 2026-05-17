@@ -52,10 +52,9 @@ scp -i ~/.ssh/id_ed25519 \
 ### 3. Create virtual environment (run once)
 
 ```bash
-python3 -m venv ~/env --system-site-packages
-~/env/bin/pip install -q 'numpy==1.26.4' 'transformers==4.46.2' 'peft==0.13.2' \
-    'trl==0.11.4' 'accelerate>=0.34.0' 'datasets' 'pandas' 'anthropic'
-~/env/bin/pip install --upgrade bitsandbytes
+python3 -m venv ~/env
+source ~/env/bin/activate
+pip install -r requirements.txt
 ```
 
 ### 4. Verify GPU
