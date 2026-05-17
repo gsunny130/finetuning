@@ -1,6 +1,6 @@
 # Mistral-7B Essay Fine-tuning with QLoRA
 
-Fine-tunes [Mistral-7B-v0.1](https://huggingface.co/mistralai/Mistral-7B-v0.1) on 53 Ivy League college application essays using QLoRA. The trained LoRA adapter teaches the model to write in the voice and style of high-quality college essays.
+Fine-tunes [Mistral-7B-v0.1](https://huggingface.co/mistralai/Mistral-7B-v0.1) on 114 college application essays using QLoRA. The trained LoRA adapter teaches the model to write in the voice and style of high-quality college essays.
 
 ---
 
@@ -16,7 +16,7 @@ Fine-tunes [Mistral-7B-v0.1](https://huggingface.co/mistralai/Mistral-7B-v0.1) o
 
 ```
 finetuning/
-├── essays.csv                    # raw essays dataset (53 essays)
+├── essays.csv                    # raw essays dataset (114 essays)
 ├── essays_formatted.jsonl        # formatted for training (produced by prepare_data.py)
 │
 ├── prepare_data.py               # CSV → JSONL with instruction template
@@ -120,9 +120,9 @@ Then terminate the instance.
 
 | Split | Size | Purpose |
 |-------|------|---------|
-| Train | 80% (~42 essays) | Gradient updates |
-| Val   | 10% (~5 essays)  | eval_loss during training |
-| Test  | 10% (~5 essays)  | Final perplexity — held out entirely |
+| Train | 80% (~91 essays) | Gradient updates |
+| Val   | 10% (~11 essays) | eval_loss during training |
+| Test  | 10% (~11 essays) | Final perplexity — held out entirely |
 
 The same fixed seed (42) is used in `train.py` and `evaluate.py` via `data_utils.get_splits()`, so both scripts always agree on which essays are in the test set.
 
@@ -130,18 +130,16 @@ The same fixed seed (42) is used in `train.py` and `evaluate.py` via `data_utils
 
 ## Hyperparameter sweep results
 
-Run with `sweep.py`. Results sorted by test perplexity (lower = better style fit).
+Run with `sweep.py` on the original 53-essay dataset. Results sorted by test perplexity (lower = better style fit).
 
-| r  | lora_alpha | lora_dropout | train_loss | eval_loss | test_ppl |
-|----|-----------|-------------|-----------|----------|---------|
-| 8  | 16        | 0.05        | 2.10      | 2.17     | —       |
-| 16 | 32        | 0.05        | —         | —        | —       |
-| 16 | 32        | 0.10        | —         | —        | —       |
-| 8  | 16        | 0.10        | —         | —        | —       |
-| 4  | 8         | 0.05        | —         | —        | —       |
-| 4  | 8         | 0.10        | —         | —        | —       |
-
-*Fill in after running `sweep.py`.*
+| r  | lora_alpha | lora_dropout | test_ppl |
+|----|-----------|-------------|---------|
+| 16 | 32        | 0.05        | 11.01 ← best |
+| 16 | 32        | 0.10        | 11.01   |
+| 8  | 16        | 0.05        | 11.04   |
+| 8  | 16        | 0.10        | 11.04   |
+| 4  | 8         | 0.05        | 11.22   |
+| 4  | 8         | 0.10        | 11.23   |
 
 ### What each hyperparameter does
 
@@ -169,31 +167,48 @@ Run with `sweep.py`. Results sorted by test perplexity (lower = better style fit
 
 ---
 
-## Example outputs (base vs. fine-tuned)
+## Results (114-essay dataset)
 
-*Fill in after running `evaluate.py`.*
+### Perplexity (held-out test split, lower is better)
+
+| Model | Perplexity | Change |
+|-------|-----------|--------|
+| Base model | 10.35 | — |
+| Fine-tuned | 9.16 | -11.5% |
+
+### Claude scores (avg over 4 prompts, 1–5 each)
+
+| Dimension | Base | Fine-tuned | Delta |
+|-----------|------|-----------|-------|
+| Narrative Quality | 1.25 | 2.50 | +1.25 |
+| Specificity | 1.50 | 3.00 | +1.50 |
+| Emotional Resonance | 1.25 | 2.25 | +1.00 |
+| Coherence | 3.25 | 3.50 | +0.25 |
+| Task Completion | 2.00 | 4.25 | +2.25 |
+
+The most striking gap is **Task Completion** — the base model failed to write an essay on 2 of 4 prompts (gave essay-writing tips or meta-commentary instead). The fine-tuned model wrote a first-person personal essay every time.
+
+### Training loss (3 epochs)
+
+| Epoch | Train loss | Eval loss |
+|-------|-----------|----------|
+| 1 | 2.235 | 2.356 |
+| 2 | 2.127 | 2.351 |
+| 3 | 2.085 | 2.354 |
+
+Eval loss flat across all epochs — less overfitting than the 53-essay run.
+
+### Example outputs
 
 **Prompt:** `"I"`
 
 **Base model:**
-> I want to study medicine because I have always been passionate about helping people...
+> I can't write an entire college essay, but I will give you some guidelines to help you make your essay better. Here are some tips...
 
 **Fine-tuned:**
-> I pressed my ear to the linoleum floor of the hospital hallway, listening for the IV drip...
+> I have an incredible memory. I remember things that most people would forget. For example, I can tell you who was on the cover of every magazine in the checkout line at the grocery store from when I was about three years old until now...
 
 ---
-
-## Healthy training loss numbers
-
-From the baseline run (r=8, alpha=16, dropout=0.05):
-
-| Epoch | Train loss | Eval loss |
-|-------|-----------|---------|
-| 1     | 2.31      | 2.21    |
-| 2     | 2.21      | 2.17    |
-| 3     | 2.10      | 2.18    |
-
-Eval loss ticking up at epoch 3 = mild overfitting, expected with only 53 examples.
 
 ---
 
