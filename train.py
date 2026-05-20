@@ -189,7 +189,7 @@ def main():
     training_args = SFTConfig(
         output_dir=args.output_dir,
 
-        num_train_epochs=3,
+        num_train_epochs=5,
         # How many times to loop through the full training set.
         # 3 epochs is a safe starting point for a small dataset.
 
@@ -328,3 +328,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

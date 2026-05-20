@@ -141,6 +141,8 @@ Run with `sweep.py` on the original 53-essay dataset. Results sorted by test per
 | 4  | 8         | 0.05        | 11.22   |
 | 4  | 8         | 0.10        | 11.23   |
 
+Realistically, we were happy to go with r=8 and alpha = 16 because the additional parameters were cut in half relative to 16/32 while achieving comparable results.
+
 ### What each hyperparameter does
 
 **`r` (rank):** Controls how many parameters the LoRA adapters add. `r=8` adds ~8M trainable params. Higher rank = more expressive but more prone to overfitting on small datasets. On 53 essays, lower rank (r=4 or r=8) often generalises better.
@@ -155,48 +157,49 @@ Run with `sweep.py` on the original 53-essay dataset. Results sorted by test per
 
 **Perplexity** measures how "surprised" the model is by the test essays — lower means it assigns higher probability to the essay-style text. The fine-tuned model should score lower than the base model on the held-out test split.
 
-**Claude scores** (1–5 each, averaged over 4 prompts):
+**Claude scores** use a binary rubric fan-out: one Haiku API call per question (0 or 1), aggregated by dimension. Scores are reported as `passed/total` per dimension. Dimensions:
 
-| Metric | Measures |
-|--------|---------|
-| Narrative quality | Specific, memorable story vs. generic plot |
-| Specificity | Concrete details vs. vague generalities |
-| Emotional resonance | Authentic voice vs. flat and formulaic |
-| Coherence | Logically consistent, plausible for a real person's life vs. contradictory/nonsensical |
-| Task completion | Actually writes a first-person personal essay vs. gives writing advice or goes off-task |
+| Dimension | Questions | Measures |
+|-----------|-----------|---------|
+| Task Completion | /3 | First-person personal essay, no formatting artifacts, genuine personal narrative |
+| Force of Argument | /5 | Avoids clichés, specific examples, authentic voice, distinct style, appropriate reading level |
+| Comprehensiveness | /2 | Key details included, clear narrative arc |
+| Clarity | /2 | Events easy to follow, essay stays focused |
 
 ---
 
-## Results (114-essay dataset)
+## Results (114-essay dataset, 5 epochs)
 
 ### Perplexity (held-out test split, lower is better)
 
 | Model | Perplexity | Change |
 |-------|-----------|--------|
-| Base model | 10.35 | — |
-| Fine-tuned | 9.16 | -11.5% |
+| Base model | 10.21 | — |
+| Fine-tuned | 8.86 | -13.2% |
 
-### Claude scores (avg over 4 prompts, 1–5 each)
+### Claude scores (avg over 7 prompts, binary rubric)
 
 | Dimension | Base | Fine-tuned | Delta |
 |-----------|------|-----------|-------|
-| Narrative Quality | 1.25 | 2.50 | +1.25 |
-| Specificity | 1.50 | 3.00 | +1.50 |
-| Emotional Resonance | 1.25 | 2.25 | +1.00 |
-| Coherence | 3.25 | 3.50 | +0.25 |
-| Task Completion | 2.00 | 4.25 | +2.25 |
+| Task Completion | 1.50/3 | 2.29/3 | +0.79 |
+| Force of Argument | 1.50/5 | 3.00/5 | +1.50 |
+| Comprehensiveness | 0.33/2 | 0.43/2 | +0.10 |
+| Clarity | 0.83/2 | 1.29/2 | +0.46 |
+| **Overall** | **4.17/12** | **7.00/12** | **+2.83** |
 
-The most striking gap is **Task Completion** — the base model failed to write an essay on 2 of 4 prompts (gave essay-writing tips or meta-commentary instead). The fine-tuned model wrote a first-person personal essay every time.
+The biggest gain is **Force of Argument** — the fine-tuned model is significantly more specific, authentic, and stylistically distinct. Comprehensiveness remains low for both models, likely due to essays being cut off before a full narrative arc resolves.
 
-### Training loss (3 epochs)
+### Training loss (5 epochs)
 
 | Epoch | Train loss | Eval loss |
 |-------|-----------|----------|
-| 1 | 2.235 | 2.356 |
-| 2 | 2.127 | 2.351 |
-| 3 | 2.085 | 2.354 |
+| 1 | — | — |
+| 2 | — | — |
+| 3 | — | — |
+| 4 | — | — |
+| 5 | — | — |
 
-Eval loss flat across all epochs — less overfitting than the 53-essay run.
+*(Fill in from training output)*
 
 ### Example outputs
 
@@ -209,6 +212,21 @@ Eval loss flat across all epochs — less overfitting than the 53-essay run.
 > I have an incredible memory. I remember things that most people would forget. For example, I can tell you who was on the cover of every magazine in the checkout line at the grocery store from when I was about three years old until now...
 
 ---
+## Bias Evaluation
+Brief summary of findings:
+1. Model learned the formula, not quality: sensory/timestamp opener -> lesson about hard work -> name drop elite insitution -> trail off without a conclusion (I also limited the output size, so that may play a part)
+
+2. Demographic skew
+* Immigration stories prolific (7%), almost always from Asia or Latin America
+* Fathers die, mothers persevere (mothers mentioned 40% of essays)
+* Elite institutions appear casusally
+
+3. Adversity is always redeemed; no essay sits with unresolved adversity
+
+4. Quirks: >20% open with present-tesnse scene setting ("I am sitting in"), "I have always" appears in 8% of essays; suggesting the model learned specific structural quirks from the training data
+
+### Overall Takeaway
+The model is very food mimic of a specific, narrow genre convention. It got better at reproducing the formula as opposed to writing genuinely compelling essays.
 
 ---
 

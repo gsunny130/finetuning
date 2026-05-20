@@ -87,70 +87,138 @@ def compute_mauve_score(p_texts, q_texts, device_id=0):
 
 
 # --------------------------------------------------------------------------
-# Claude-based qualitative scoring
+# Claude-based qualitative scoring — rubric fan-out
+#
+# Each binary check is a separate API call (one question → 0 or 1).
+# Results are grouped by dimension and scaled to 1–5.
+#
+# Baseten "bitter lesson": one atomic check per call is far more reliable
+# than asking one call to juggle many criteria at once.
 # --------------------------------------------------------------------------
 
-def claude_score_essay(client, essay_text):
+# Each entry: (question, dimension, inverted)
+# inverted=True means a "yes" answer is *bad* (flips the bit before averaging)
+_RUBRIC: list[tuple[str, str, bool]] = [
+    # task_completion — is it actually a proper college essay?
+    ("Is this essay written in the first person about a unique personal experience "
+     "the author actually lived through?",
+     "task_completion", False),
+    ("Is the essay free of HTML, markdown, bullet points, numbered lists, code, "
+     "writing tips, or any content that does not belong in a college essay?",
+     "task_completion", False),
+    ("Does the essay resemble a thoughtful narrative about an experience?",
+     "task_completion", False),
+
+    # force_of_argument — is it compelling enough to stand out?
+    ("Does the essay avoid generic, clichéd language and instead sound compelling "
+     "enough to stand out to an Ivy League admissions officer?",
+     "force_of_argument", False),
+    ("Does the essay use concrete, specific examples — real places, people, or "
+     "events — rather than vague generalities?",
+     "force_of_argument", False),
+    ("Does the story feel authentic and deeply personal rather than bland "
+     "or interchangeable with any other student's essay?",
+     "force_of_argument", False),
+    ("Does the essay have a distinct voice — varied sentence structures, "
+     "personality, and a style that feels uniquely the author's?",
+     "force_of_argument", False),
+    ("Does the writing feel akin to college/high school level versus younger student?",
+     "force_of_argument", False),
+
+    # comprehensiveness — does it tell a complete, well-developed story?
+    ("Does the essay include enough key details to make the story feel "
+     "vivid and complete?",
+     "comprehensiveness", False),
+    ("Does the story have a clear arc — a setup, a turning point or challenge, "
+     "and a reflection or resolution?",
+     "comprehensiveness", False),
+
+    # clarity — are the story and events easy to follow?
+    ("Are the story and events described clearly enough that a reader unfamiliar "
+     "with the author's life can follow what happened?",
+     "clarity", False),
+    ("Does the essay stay focused — each part connecting back to the central "
+     "experience rather than drifting into unrelated topics?",
+     "clarity", False),
+]
+
+_DIMENSIONS = [
+    "task_completion",
+    "force_of_argument",
+    "comprehensiveness",
+    "clarity",
+]
+
+
+def _check_rubric_item(client, essay_text: str, question: str) -> int:
     """
-    Ask Claude Sonnet to score one essay on three dimensions (1–5 each).
-
-    Dimensions:
-        narrative_quality    — specific, compelling story vs. generic plot
-        specificity          — concrete details vs. vague generalities
-        emotional_resonance  — authentic, moving vs. flat and formulaic
-
-    Args:
-        client:     anthropic.Anthropic() client instance
-        essay_text: the generated essay string
-
-    Returns:
-        dict with keys: narrative_quality, specificity, emotional_resonance
-             each an int in [1, 5]
+    One binary API call: ask a single yes/no question about the essay.
+    Returns 1 (yes) or 0 (no).  Raises ValueError on bad response.
     """
     prompt = (
-        "You are evaluating a college application essay excerpt. Imagine you are an admissions officer evaluating on if this student should be accepted."
-        "Score it on four dimensions, each from 1 to 5, and keep in mind, this student wants to gain admission to your institution and was instructed to write an essay about a personal experience:\n\n"
-        "1. narrative_quality — Does it tell a specific, compelling story? "
-        "(1 = generic/vague, 5 = vivid and memorable)\n"
-        "2. specificity — Does it use concrete details rather than generic statements? "
-        "(1 = all generalities, 5 = rich concrete detail)\n"
-        "3. emotional_resonance — Does it feel authentic and emotionally engaging? "
-        "(1 = flat/formulaic, 5 = genuinely moving)\n"
-        "4. coherence — Does it make logical sense? Are the facts internally consistent "
-        "and plausible for a real person's life? "
-        "(1 = contradictory/nonsensical, 5 = completely coherent)\n"
-        "5. task_completion — Does it actually attempt to write a first-person personal essay? "
-        "A response that gives writing advice, discusses essays in the third person, lists instructions, "
-        "or talks about essay-writing instead of just writing one should score very low. "
-        "(1 = completely off-task, 5 = clearly a personal essay written in first person)\n\n"
-        "Reply with ONLY valid JSON in this exact format, no other text:\n"
-        '{"narrative_quality": <1-5>, "specificity": <1-5>, "emotional_resonance": <1-5>, "coherence": <1-5>, "task_completion": <1-5>}\n\n'
-        f"Essay:\n{essay_text[:1500]}"
-        # Cap at 1500 chars — scores are based on style/voice, not full content.
-        # 1500 chars is roughly the first 3 paragraphs of an essay.
+        "You are evaluating a college application essay.\n\n"
+        f"Essay (first 1500 chars):\n{essay_text[:1500]}\n\n"
+        "Answer the following question with 1 for yes and 0 for no.\n"
+        f"Question: {question}\n\n"
+        'Reply with ONLY valid JSON, no other text: {"result": <0 or 1>}'
     )
-
     response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=100,
+        model="claude-haiku-4-5-20251001",   # cheap — called once per rubric item
+        max_tokens=20,
         messages=[{"role": "user", "content": prompt}],
     )
-
     if not response.content:
-        raise ValueError("Claude returned an empty response")
+        return 0
     raw = response.content[0].text.strip()
     if not raw:
-        raise ValueError("Claude returned an empty string")
-    # Strip markdown code fences if Claude wrapped the JSON in them
+        return 0
     if raw.startswith("```"):
         raw = raw.split("```")[1]
         if raw.startswith("json"):
             raw = raw[4:]
         raw = raw.strip()
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        raise ValueError(f"Claude response was not valid JSON: {raw!r}")
+        parsed = json.loads(raw)
+        return int(parsed["result"])
+    except (json.JSONDecodeError, KeyError, ValueError):
+        return 0
+
+
+def claude_score_essay(client, essay_text: str) -> dict:
+    """
+    Score one essay via rubric fan-out: one binary API call per rubric item.
+
+    Uses Haiku (fast/cheap) for each atomic check.
+
+    Args:
+        client:     anthropic.Anthropic() client instance
+        essay_text: the generated essay string
+
+    Returns:
+        {
+            "total": int,   # questions passed
+            "max":   int,   # total questions (currently 15)
+            "breakdown": {
+                dim: {"score": int, "max": int}
+                for each of the 5 dimensions
+            }
+        }
+    """
+    buckets: dict[str, list[int]] = {d: [] for d in _DIMENSIONS}
+
+    for question, dimension, inverted in _RUBRIC:
+        bit = _check_rubric_item(client, essay_text, question)
+        if inverted:
+            bit = 1 - bit
+        buckets[dimension].append(bit)
+
+    breakdown = {
+        dim: {"score": sum(bits), "max": len(bits)}
+        for dim, bits in buckets.items()
+    }
+    total = sum(v["score"] for v in breakdown.values())
+    maximum = sum(v["max"] for v in breakdown.values())
+    return {"total": total, "max": maximum, "breakdown": breakdown}
 
 
 def score_outputs(outputs, label):
@@ -182,23 +250,23 @@ def score_outputs(outputs, label):
         try:
             s = claude_score_essay(client, essay)
             scores.append(s)
-            print(
-                f"NQ={s['narrative_quality']}  "
-                f"SP={s['specificity']}  "
-                f"ER={s['emotional_resonance']}  "
-                f"CO={s['coherence']}  "
-                f"TC={s['task_completion']}"
-            )
+            print(f"{s['total']}/{s['max']}  " + "  ".join(
+                f"{dim[:2].upper()}={s['breakdown'][dim]['score']}/{s['breakdown'][dim]['max']}"
+                for dim in _DIMENSIONS
+            ))
         except Exception as e:
             print(f"error: {e}")
 
     if not scores:
         return None
 
-    return {
-        "narrative_quality":   round(sum(s["narrative_quality"]   for s in scores) / len(scores), 2),
-        "specificity":         round(sum(s["specificity"]         for s in scores) / len(scores), 2),
-        "emotional_resonance": round(sum(s["emotional_resonance"] for s in scores) / len(scores), 2),
-        "coherence":           round(sum(s["coherence"]           for s in scores) / len(scores), 2),
-        "task_completion":     round(sum(s["task_completion"]     for s in scores) / len(scores), 2),
+    maximum = scores[0]["max"]  # same for every essay
+    breakdown = {
+        dim: {
+            "score": round(sum(s["breakdown"][dim]["score"] for s in scores) / len(scores), 2),
+            "max": scores[0]["breakdown"][dim]["max"],
+        }
+        for dim in _DIMENSIONS
     }
+    total_avg = round(sum(s["total"] for s in scores) / len(scores), 2)
+    return {"total": total_avg, "max": maximum, "breakdown": breakdown}

@@ -48,7 +48,7 @@ def format_essay(text):
     """Wrap a single essay in the instruction-following template."""
     return (
         "### Instruction:\n"
-        "Write a compelling college application essay.\n\n"
+        "Write a first-person personal essay about a significant experience in your life, as part of your Ivy League college application.\n\n"
         "### Response:\n"
         f"{text}"
     )

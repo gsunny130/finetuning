@@ -34,13 +34,16 @@ DATA_FILE    = "./essays_formatted.jsonl"
 # Fixed prompts for qualitative comparison.
 # These are the exact opening lines the two models will continue.
 EVAL_PROMPTS = [
-    "It",
-    "January",
-    "Harry",
-    "I",
+    "",
+    "",
+    "",
+    "",
+    "", 
+    "",
+    ""
 ]
 
-MAX_NEW_TOKENS = 250   # tokens to generate per prompt
+MAX_NEW_TOKENS = 600   # tokens to generate per prompt
 
 
 # --------------------------------------------------------------------------
@@ -89,7 +92,7 @@ def format_prompt(opening_line):
     """Same template used during training."""
     return (
         "### Instruction:\n"
-        "Write a compelling college application essay.\n\n"
+        "Write a first-person personal essay about a significant experience in your life, as part of your Ivy League college application.\n\n"
         "### Response:\n"
         f"{opening_line}"
     )
@@ -170,7 +173,7 @@ def main():
     # ---- CLAUDE SCORING ----
     # Requires ANTHROPIC_API_KEY. Gracefully skipped if the key is absent.
     print("\n" + "=" * 70)
-    print("CLAUDE SCORING (narrative quality / specificity / emotional resonance / coherence / task completion)")
+    print("CLAUDE SCORING (task completion / force of argument / comprehensiveness / clarity)")
     print("=" * 70)
     print("\nScoring base model outputs...")
     base_scores = score_outputs(base_outputs, "base")
@@ -196,18 +199,25 @@ def main():
 
     # Claude scores table
     if base_scores and ft_scores:
-        dims = ["narrative_quality", "specificity", "emotional_resonance", "coherence", "task_completion"]
+        dims = ["task_completion", "force_of_argument", "comprehensiveness", "clarity"]
         col_w = 22
-        print(f"\nClaude scores (avg over {len(EVAL_PROMPTS)} prompts, 1–5 each):")
-        print(f"  {'Dimension':<{col_w}} {'Base':>6}  {'Fine-tuned':>10}  {'Delta':>7}")
-        print(f"  {'-'*col_w} {'------':>6}  {'----------':>10}  {'-------':>7}")
+        mx = base_scores["max"]
+        print(f"\nClaude scores (avg over {len(EVAL_PROMPTS)} prompts, binary rubric):")
+        print(f"  {'Dimension':<{col_w}} {'Base':>8}  {'Fine-tuned':>12}  {'Delta':>7}")
+        print(f"  {'-'*col_w} {'--------':>8}  {'----------':>12}  {'-------':>7}")
         for dim in dims:
-            b = base_scores[dim]
-            f = ft_scores[dim]
-            delta = f - b
+            b = base_scores["breakdown"][dim]
+            f = ft_scores["breakdown"][dim]
+            delta = round(f["score"] - b["score"], 2)
             sign = "+" if delta >= 0 else ""
             label = dim.replace("_", " ").title()
-            print(f"  {label:<{col_w}} {b:>6.2f}  {f:>10.2f}  {sign}{delta:>6.2f}")
+            print(f"  {label:<{col_w}} {b['score']:>4.2f}/{b['max']}  {f['score']:>6.2f}/{f['max']}  {sign}{delta:>6.2f}")
+        print(f"  {'-'*col_w} {'--------':>8}  {'----------':>12}  {'-------':>7}")
+        b_ov = base_scores["total"]
+        f_ov = ft_scores["total"]
+        delta_ov = round(f_ov - b_ov, 2)
+        sign = "+" if delta_ov >= 0 else ""
+        print(f"  {'Overall':<{col_w}} {b_ov:>4.2f}/{mx}  {f_ov:>6.2f}/{mx}  {sign}{delta_ov:>6.2f}")
 
     # Side-by-side generation
     print("\nSide-by-side generation:")
